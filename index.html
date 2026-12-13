@@ -79,27 +79,50 @@
     }
     .btn-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-top: 12px;
     }
-    button {
+    button, a.action-btn {
       flex: 1;
+      min-width: 140px;
       padding: 9px 12px;
       background: #007399;
-      color: white;
+      color: #ffffff;
       border: none;
       border-radius: 6px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
+      text-align: center;
+      text-decoration: none;
+      display: inline-block;
+      box-sizing: border-box;
       transition: background 0.15s ease;
     }
-    button:hover { background: #005a78; }
+    button:hover, a.action-btn:hover { background: #005a78; }
+    button.secondary, a.action-btn.secondary {
+      background: #46505a;
+    }
+    button.secondary:hover, a.action-btn.secondary:hover {
+      background: #333b43;
+    }
+    button.success, a.action-btn.success {
+      background: #2e7d32;
+    }
+    button.success:hover, a.action-btn.success:hover {
+      background: #1f5c23;
+    }
     #status {
       font-size: 12px;
-      color: #666;
+      color: #555;
       margin-top: 8px;
       min-height: 16px;
+      line-height: 1.4;
+    }
+    #post-actions {
+      display: none;
+      margin-top: 10px;
     }
     #preview-container {
       margin-top: 12px;
@@ -114,9 +137,10 @@
     }
     .hint {
       font-size: 11px;
-      color: #888;
+      color: #777;
       margin-top: 6px;
       display: none;
+      line-height: 1.4;
     }
   </style>
 </head>
@@ -168,11 +192,11 @@
       <div class="form-group">
         <label for="markerColor">Marker Color</label>
         <select id="markerColor">
-          <option value="%23007399" selected>Teal Blue</option>
-          <option value="%23d9534f">Red</option>
-          <option value="%232e7d32">Green</option>
-          <option value="%2346505a">Slate</option>
-          <option value="%23f0ad4e">Amber</option>
+          <option value="#007399" selected>Teal Blue</option>
+          <option value="#d9534f">Red</option>
+          <option value="#2e7d32">Green</option>
+          <option value="#46505a">Slate</option>
+          <option value="#f0ad4e">Amber</option>
         </select>
       </div>
     </div>
@@ -201,37 +225,82 @@
     </div>
 
     <div class="btn-row">
-      <button onclick="generateMap()">Generate & Download Map</button>
+      <button id="generateBtn" type="button">Generate Map</button>
     </div>
-    
+
     <div id="status"></div>
+
+    <div id="post-actions" class="btn-row">
+      <button id="copyImgBtn" type="button" class="secondary">Copy Image</button>
+      <button id="saveAsBtn" type="button" class="success">Save As... (PNG)</button>
+      <a id="openBrowserBtn" class="action-btn success" target="_blank" rel="noopener noreferrer">Open in Browser &amp; Save</a>
+    </div>
+
     <div id="preview-container">
       <img id="preview-img" alt="Generated Map Preview" />
-      <div id="hint" class="hint">Right-click image $\rightarrow$ <em>Copy Image</em>, or drag directly into Notion.</div>
+      <div id="hint" class="hint">Right-click image &rarr; <em>Copy image</em>, or click <strong>Open in Browser &amp; Save</strong> to save the PNG to your computer.</div>
     </div>
   </div>
 
   <script>
     const DEFAULT_KEY = "934c009162214ab1ade7dece1f2a9b60";
+    const isEmbedded = (() => {
+      try { return window.self !== window.top; }
+      catch { return true; }
+    })();
+
     let selectedCoordinates = null;
     let debounceTimer = null;
+    let lastBlob = null;
+    let lastFilename = "map.png";
 
     const apiKeyInput = document.getElementById("apiKey");
     const addressInput = document.getElementById("addressInput");
     const latInput = document.getElementById("latInput");
     const lonInput = document.getElementById("lonInput");
+    const zoomSelect = document.getElementById("zoomSelect");
+    const scaleSelect = document.getElementById("scaleFactor");
+    const styleSelect = document.getElementById("styleSelect");
+    const markerColorSelect = document.getElementById("markerColor");
+    const widthInput = document.getElementById("mapWidth");
+    const heightInput = document.getElementById("mapHeight");
     const dropdown = document.getElementById("autocomplete-list");
 
-    // Load saved API Key or fall back to default
-    const savedKey = localStorage.getItem("geoapify_key");
-    apiKeyInput.value = savedKey || DEFAULT_KEY;
+    const generateBtn = document.getElementById("generateBtn");
+    const copyImgBtn = document.getElementById("copyImgBtn");
+    const saveAsBtn = document.getElementById("saveAsBtn");
+    const openBrowserBtn = document.getElementById("openBrowserBtn");
+    const postActions = document.getElementById("post-actions");
+    const statusEl = document.getElementById("status");
+    const previewImg = document.getElementById("preview-img");
+    const hintEl = document.getElementById("hint");
+
+    // Adjust primary button text and save button visibility by context
+    generateBtn.textContent = isEmbedded ? "Generate Map Preview" : "Generate & Save Map";
+    if (isEmbedded) {
+      saveAsBtn.style.display = "none";
+      openBrowserBtn.style.display = "inline-block";
+    } else {
+      saveAsBtn.style.display = "inline-block";
+      openBrowserBtn.style.display = "none";
+    }
+
+    // Load saved API key safely (localStorage can be restricted in some iframes)
+    try {
+      const savedKey = localStorage.getItem("geoapify_key");
+      apiKeyInput.value = savedKey || DEFAULT_KEY;
+    } catch {
+      apiKeyInput.value = DEFAULT_KEY;
+    }
 
     apiKeyInput.addEventListener("change", () => {
-      localStorage.setItem("geoapify_key", apiKeyInput.value.trim());
+      try {
+        localStorage.setItem("geoapify_key", apiKeyInput.value.trim());
+      } catch {}
     });
 
     // Autocomplete handling with debounce
-    addressInput.addEventListener("input", function() {
+    addressInput.addEventListener("input", function () {
       const text = this.value.trim();
       selectedCoordinates = null;
       clearTimeout(debounceTimer);
@@ -245,7 +314,7 @@
 
       debounceTimer = setTimeout(async () => {
         try {
-          const autoUrl = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(text)}&apiKey=${key}`;
+          const autoUrl = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(text)}&apiKey=${encodeURIComponent(key)}`;
           const res = await fetch(autoUrl);
           const data = await res.json();
 
@@ -255,19 +324,29 @@
           data.features.forEach(feature => {
             const item = document.createElement("div");
             item.className = "autocomplete-item";
-            
+
             const name = feature.properties.name || "";
             const formatted = feature.properties.formatted || "";
-            
-            item.innerHTML = name ? `<strong>${name}</strong><br><span style="color:#666">${formatted}</span>` : formatted;
 
-            item.addEventListener("click", function() {
+            if (name) {
+              const strong = document.createElement("strong");
+              strong.textContent = name;
+              const br = document.createElement("br");
+              const span = document.createElement("span");
+              span.style.color = "#666";
+              span.textContent = formatted;
+              item.append(strong, br, span);
+            } else {
+              item.textContent = formatted;
+            }
+
+            item.addEventListener("click", () => {
               addressInput.value = formatted;
               selectedCoordinates = feature.geometry.coordinates; // [lon, lat]
               lonInput.value = selectedCoordinates[0].toFixed(6);
               latInput.value = selectedCoordinates[1].toFixed(6);
               dropdown.innerHTML = "";
-              document.getElementById("status").innerText = "Selected: " + (name || formatted);
+              statusEl.textContent = "Selected: " + (name || formatted);
             });
 
             dropdown.appendChild(item);
@@ -278,49 +357,123 @@
       }, 300);
     });
 
-    document.addEventListener("click", function (e) {
-      if (e.target !== addressInput) {
-        dropdown.innerHTML = "";
-      }
+    document.addEventListener("click", (e) => {
+      if (e.target !== addressInput) dropdown.innerHTML = "";
     });
 
-    async function generateMap() {
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function triggerStandardDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
+    async function saveMapToDisk(allowPicker = true) {
+      if (!lastBlob) return;
+
+      // Opens native Windows "Save As" dialog in Chrome/Edge when invoked by a direct click
+      if (allowPicker && typeof window.showSaveFilePicker === "function") {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: lastFilename,
+            types: [{ description: "PNG Image", accept: { "image/png": [".png"] } }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(lastBlob);
+          await writable.close();
+          statusEl.textContent = `Saved: ${handle.name}`;
+          return;
+        } catch (err) {
+          if (err.name === "AbortError") {
+            statusEl.textContent = "Save dialog canceled.";
+            return;
+          }
+          // Fall through to standard download if user activation expired or frame blocked picker
+        }
+      }
+
+      triggerStandardDownload(lastBlob, lastFilename);
+      statusEl.textContent = `Downloaded: ${lastFilename} (or click "Save As..." to choose a folder).`;
+    }
+
+    async function copyMapToClipboard() {
+      if (!lastBlob) return;
+      try {
+        if (!navigator.clipboard || typeof ClipboardItem === "undefined") {
+          throw new Error("Clipboard image API unavailable");
+        }
+        await navigator.clipboard.write([
+          new ClipboardItem({ "image/png": lastBlob })
+        ]);
+        statusEl.textContent = "Map copied to clipboard! Click anywhere in Notion and press Ctrl+V.";
+      } catch (err) {
+        statusEl.textContent = "Notion blocked direct clipboard copy. Right-click the map preview and choose 'Copy image', or click 'Open in Browser & Save'.";
+      }
+    }
+
+    function buildBrowserEscapeUrl(params) {
+      const base = window.location.href.split("?")[0];
+      const qs = new URLSearchParams({
+        lat: params.lat.toFixed(6),
+        lon: params.lon.toFixed(6),
+        zoom: params.zoom,
+        scale: params.scale,
+        style: params.baseStyle,
+        color: params.markerColor,
+        w: params.width,
+        h: params.height,
+        label: params.label,
+        auto: "1"
+      });
+      return `${base}?${qs.toString()}`;
+    }
+
+    async function generateMap(isAutoFromUrl = false) {
       const key = apiKeyInput.value.trim() || DEFAULT_KEY;
       const address = addressInput.value.trim();
       const directLat = parseFloat(latInput.value.trim());
       const directLon = parseFloat(lonInput.value.trim());
 
-      const zoom = document.getElementById("zoomSelect").value;
-      const scale = document.getElementById("scaleFactor").value;
-      const baseStyle = document.getElementById("styleSelect").value;
-      const markerColor = document.getElementById("markerColor").value;
-      const width = document.getElementById("mapWidth").value || "500";
-      const height = document.getElementById("mapHeight").value || "500";
+      const zoom = zoomSelect.value;
+      const scale = scaleSelect.value;
+      const baseStyle = styleSelect.value;
+      const markerColor = markerColorSelect.value;
+      const width = widthInput.value || "500";
+      const height = heightInput.value || "500";
 
-      const status = document.getElementById("status");
-      const img = document.getElementById("preview-img");
-      const hint = document.getElementById("hint");
-
-      status.innerText = "Locating position & rendering map...";
-      img.style.display = "none";
-      hint.style.display = "none";
+      statusEl.textContent = "Locating position & rendering map...";
+      previewImg.style.display = "none";
+      hintEl.style.display = "none";
+      postActions.style.display = "none";
 
       try {
         let lon, lat;
 
-        // Coordinate precedence: Direct Lat/Lon fields -> Autocomplete cache -> Geocode Search
         if (!isNaN(directLat) && !isNaN(directLon)) {
           lat = directLat;
           lon = directLon;
         } else if (selectedCoordinates) {
           [lon, lat] = selectedCoordinates;
         } else if (address) {
-          const geoUrl = `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(address)}&apiKey=${key}`;
+          const geoUrl = `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(address)}&apiKey=${encodeURIComponent(key)}`;
           const geoRes = await fetch(geoUrl);
           const geoData = await geoRes.json();
 
           if (!geoData.features || geoData.features.length === 0) {
-            throw new Error("Address not found. Please refine search or input coordinates.");
+            throw new Error("Address not found. Refine your search or enter Latitude/Longitude.");
           }
           [lon, lat] = geoData.features[0].geometry.coordinates;
           latInput.value = lat.toFixed(6);
@@ -329,10 +482,9 @@
           throw new Error("Please provide an address or Latitude/Longitude coordinates.");
         }
 
-        // Custom toner-grey styling layers
         const styleRules = "landcover_grass:%230a3c32|landcover_wood:%235b280e|water:%2362828c|waterway:%2362828c|rail:%2346505a;6|rail_hatch:%2346505a;10|road_path:%23a0cac1|water_name_lakeline:%23ffffff|water_name_way:%23ffffff|water_name_sea:%23ffffff|water_name_ocean:%23ffffff|road_label_primary:%2346505a|road_label_secondary:%2346505a|place_label_park:%2346505a|place_label_village:%2346505a|place_label_city:%2346505a|place_label_town:%2346505a|place_label_state:%2346505a|place_label_country:%2346505a|place_label_continent:%2346505a";
 
-        let mapUrl = `https://maps.geoapify.com/v1/staticmap?style=${baseStyle}&width=${width}&height=${height}&center=lonlat:${lon},${lat}&zoom=${zoom}&marker=lonlat:${lon},${lat};type:awesome;color:${markerColor};size:24&scaleFactor=${scale}&apiKey=${key}`;
+        let mapUrl = `https://maps.geoapify.com/v1/staticmap?style=${encodeURIComponent(baseStyle)}&width=${encodeURIComponent(width)}&height=${encodeURIComponent(height)}&center=lonlat:${lon},${lat}&zoom=${encodeURIComponent(zoom)}&marker=lonlat:${lon},${lat};type:awesome;color:${encodeURIComponent(markerColor)};size:24&scaleFactor=${encodeURIComponent(scale)}&apiKey=${encodeURIComponent(key)}`;
 
         if (baseStyle === "toner-grey") {
           mapUrl += `&styleCustomization=${styleRules}`;
@@ -342,30 +494,59 @@
         if (!imgRes.ok) {
           throw new Error(`Geoapify returned HTTP ${imgRes.status}. Verify your API key and parameters.`);
         }
-        
-        const blob = await imgRes.blob();
-        const objectUrl = URL.createObjectURL(blob);
 
-        img.src = objectUrl;
-        img.style.display = "inline-block";
-        hint.style.display = "block";
+        const blob = await imgRes.blob();
+        lastBlob = blob;
 
         const locationLabel = address || `${lat.toFixed(4)}_${lon.toFixed(4)}`;
-        const safeName = locationLabel.replace(/[^a-zA-Z0-9]/g, "_").substring(0, 25);
-        const filename = `map-${safeName}.png`;
+        const safeName = locationLabel.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").substring(0, 30);
+        lastFilename = `map-${safeName}.png`;
 
-        const a = document.createElement("a");
-        a.href = objectUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        // Use a Data URL so right-click Copy Image works reliably without cross-origin blob limits
+        previewImg.src = await blobToDataUrl(blob);
+        previewImg.style.display = "inline-block";
+        postActions.style.display = "flex";
+        hintEl.style.display = "block";
 
-        status.innerText = `Downloaded: ${filename}`;
+        openBrowserBtn.href = buildBrowserEscapeUrl({
+          lat, lon, zoom, scale, baseStyle, markerColor, width, height, label: locationLabel
+        });
+
+        if (isEmbedded) {
+          statusEl.textContent = "Map ready! Click 'Copy Image', right-click the map to copy, or click 'Open in Browser & Save' to download.";
+        } else if (isAutoFromUrl) {
+          // Trigger standard download automatically on browser handoff (picker requires a fresh click)
+          await saveMapToDisk(false);
+          statusEl.textContent = `Ready! Auto-downloaded ${lastFilename} — or click "Save As... (PNG)" to pick a folder, or "Copy Image" to paste into Notion.`;
+        } else {
+          await saveMapToDisk(true);
+        }
       } catch (err) {
-        status.innerText = "Error: " + err.message;
+        statusEl.textContent = "Error: " + err.message;
       }
     }
+
+    generateBtn.addEventListener("click", () => generateMap(false));
+    copyImgBtn.addEventListener("click", copyMapToClipboard);
+    saveAsBtn.addEventListener("click", () => saveMapToDisk(true));
+
+    // If opened from Notion via "Open in Browser & Save", hydrate form and auto-render
+    (function hydrateFromQueryParams() {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get("auto") !== "1") return;
+
+      if (qs.get("label")) addressInput.value = qs.get("label");
+      if (qs.get("lat")) latInput.value = qs.get("lat");
+      if (qs.get("lon")) lonInput.value = qs.get("lon");
+      if (qs.get("zoom")) zoomSelect.value = qs.get("zoom");
+      if (qs.get("scale")) scaleSelect.value = qs.get("scale");
+      if (qs.get("style")) styleSelect.value = qs.get("style");
+      if (qs.get("color")) markerColorSelect.value = qs.get("color");
+      if (qs.get("w")) widthInput.value = qs.get("w");
+      if (qs.get("h")) heightInput.value = qs.get("h");
+
+      generateMap(true);
+    })();
   </script>
 </body>
 </html>
