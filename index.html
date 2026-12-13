@@ -101,17 +101,17 @@
       transition: background 0.15s ease;
     }
     button:hover, a.action-btn:hover { background: #005a78; }
-    button.secondary, a.action-btn.secondary {
-      background: #46505a;
-    }
-    button.secondary:hover, a.action-btn.secondary:hover {
-      background: #333b43;
-    }
     button.success, a.action-btn.success {
       background: #2e7d32;
     }
     button.success:hover, a.action-btn.success:hover {
       background: #1f5c23;
+    }
+    button.secondary, a.action-btn.secondary {
+      background: #46505a;
+    }
+    button.secondary:hover, a.action-btn.secondary:hover {
+      background: #333b43;
     }
     #status {
       font-size: 12px;
@@ -134,13 +134,6 @@
       border-radius: 6px;
       border: 1px solid #eaeaea;
       display: none;
-    }
-    .hint {
-      font-size: 11px;
-      color: #777;
-      margin-top: 6px;
-      display: none;
-      line-height: 1.4;
     }
   </style>
 </head>
@@ -225,20 +218,18 @@
     </div>
 
     <div class="btn-row">
-      <button id="generateBtn" type="button">Generate Map</button>
+      <button id="generateBtn" type="button">Generate &amp; Save</button>
     </div>
 
     <div id="status"></div>
 
     <div id="post-actions" class="btn-row">
-      <button id="copyImgBtn" type="button" class="secondary">Copy Image</button>
       <button id="saveAsBtn" type="button" class="success">Save As... (PNG)</button>
-      <a id="openBrowserBtn" class="action-btn success" target="_blank" rel="noopener noreferrer">Open in Browser &amp; Save</a>
+      <a id="openBrowserBtn" class="action-btn secondary" target="_blank" rel="noopener noreferrer">Re-open Browser Save</a>
     </div>
 
     <div id="preview-container">
       <img id="preview-img" alt="Generated Map Preview" />
-      <div id="hint" class="hint">Right-click image &rarr; <em>Copy image</em>, or click <strong>Open in Browser &amp; Save</strong> to save the PNG to your computer.</div>
     </div>
   </div>
 
@@ -250,6 +241,7 @@
     })();
 
     let selectedCoordinates = null;
+    let coordsFromAutocomplete = false;
     let debounceTimer = null;
     let lastBlob = null;
     let lastFilename = "map.png";
@@ -267,16 +259,12 @@
     const dropdown = document.getElementById("autocomplete-list");
 
     const generateBtn = document.getElementById("generateBtn");
-    const copyImgBtn = document.getElementById("copyImgBtn");
     const saveAsBtn = document.getElementById("saveAsBtn");
     const openBrowserBtn = document.getElementById("openBrowserBtn");
     const postActions = document.getElementById("post-actions");
     const statusEl = document.getElementById("status");
     const previewImg = document.getElementById("preview-img");
-    const hintEl = document.getElementById("hint");
 
-    // Adjust primary button text and save button visibility by context
-    generateBtn.textContent = isEmbedded ? "Generate Map Preview" : "Generate & Save Map";
     if (isEmbedded) {
       saveAsBtn.style.display = "none";
       openBrowserBtn.style.display = "inline-block";
@@ -285,7 +273,7 @@
       openBrowserBtn.style.display = "none";
     }
 
-    // Load saved API key safely (localStorage can be restricted in some iframes)
+    // Load saved API key safely
     try {
       const savedKey = localStorage.getItem("geoapify_key");
       apiKeyInput.value = savedKey || DEFAULT_KEY;
@@ -299,10 +287,18 @@
       } catch {}
     });
 
-    // Autocomplete handling with debounce
+    // Clear stale autocomplete coordinates if user types a new address
+    latInput.addEventListener("input", () => { coordsFromAutocomplete = false; });
+    lonInput.addEventListener("input", () => { coordsFromAutocomplete = false; });
+
     addressInput.addEventListener("input", function () {
       const text = this.value.trim();
       selectedCoordinates = null;
+      if (coordsFromAutocomplete) {
+        latInput.value = "";
+        lonInput.value = "";
+        coordsFromAutocomplete = false;
+      }
       clearTimeout(debounceTimer);
 
       if (text.length < 3) {
@@ -345,6 +341,7 @@
               selectedCoordinates = feature.geometry.coordinates; // [lon, lat]
               lonInput.value = selectedCoordinates[0].toFixed(6);
               latInput.value = selectedCoordinates[1].toFixed(6);
+              coordsFromAutocomplete = true;
               dropdown.innerHTML = "";
               statusEl.textContent = "Selected: " + (name || formatted);
             });
@@ -384,7 +381,6 @@
     async function saveMapToDisk(allowPicker = true) {
       if (!lastBlob) return;
 
-      // Opens native Windows "Save As" dialog in Chrome/Edge when invoked by a direct click
       if (allowPicker && typeof window.showSaveFilePicker === "function") {
         try {
           const handle = await window.showSaveFilePicker({
@@ -401,44 +397,43 @@
             statusEl.textContent = "Save dialog canceled.";
             return;
           }
-          // Fall through to standard download if user activation expired or frame blocked picker
         }
       }
 
       triggerStandardDownload(lastBlob, lastFilename);
-      statusEl.textContent = `Downloaded: ${lastFilename} (or click "Save As..." to choose a folder).`;
-    }
-
-    async function copyMapToClipboard() {
-      if (!lastBlob) return;
-      try {
-        if (!navigator.clipboard || typeof ClipboardItem === "undefined") {
-          throw new Error("Clipboard image API unavailable");
-        }
-        await navigator.clipboard.write([
-          new ClipboardItem({ "image/png": lastBlob })
-        ]);
-        statusEl.textContent = "Map copied to clipboard! Click anywhere in Notion and press Ctrl+V.";
-      } catch (err) {
-        statusEl.textContent = "Notion blocked direct clipboard copy. Right-click the map preview and choose 'Copy image', or click 'Open in Browser & Save'.";
-      }
+      statusEl.textContent = `Save prompt triggered for ${lastFilename}.`;
     }
 
     function buildBrowserEscapeUrl(params) {
       const base = window.location.href.split("?")[0];
       const qs = new URLSearchParams({
-        lat: params.lat.toFixed(6),
-        lon: params.lon.toFixed(6),
         zoom: params.zoom,
         scale: params.scale,
         style: params.baseStyle,
         color: params.markerColor,
         w: params.width,
         h: params.height,
-        label: params.label,
         auto: "1"
       });
+
+      if (params.lat !== null && params.lon !== null) {
+        qs.set("lat", params.lat.toFixed(6));
+        qs.set("lon", params.lon.toFixed(6));
+      }
+      if (params.address) {
+        qs.set("address", params.address);
+      }
       return `${base}?${qs.toString()}`;
+    }
+
+    function openInExternalBrowser(url) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     }
 
     async function generateMap(isAutoFromUrl = false) {
@@ -454,20 +449,46 @@
       const width = widthInput.value || "500";
       const height = heightInput.value || "500";
 
-      statusEl.textContent = "Locating position & rendering map...";
+      const hasDirectCoords = !isNaN(directLat) && !isNaN(directLon);
+      if (!hasDirectCoords && !selectedCoordinates && !address) {
+        statusEl.textContent = "Error: Please provide an address or Latitude/Longitude coordinates.";
+        return;
+      }
+
       previewImg.style.display = "none";
-      hintEl.style.display = "none";
       postActions.style.display = "none";
+
+      // In Notion iframe: launch browser save tab synchronously on click before any await
+      if (isEmbedded && !isAutoFromUrl) {
+        const initLat = hasDirectCoords ? directLat : (selectedCoordinates ? selectedCoordinates[1] : null);
+        const initLon = hasDirectCoords ? directLon : (selectedCoordinates ? selectedCoordinates[0] : null);
+        const launchUrl = buildBrowserEscapeUrl({
+          lat: initLat,
+          lon: initLon,
+          address,
+          zoom,
+          scale,
+          baseStyle,
+          markerColor,
+          width,
+          height
+        });
+        openBrowserBtn.href = launchUrl;
+        openInExternalBrowser(launchUrl);
+        statusEl.textContent = "Opened browser save window & rendering preview...";
+      } else {
+        statusEl.textContent = "Locating position & rendering map...";
+      }
 
       try {
         let lon, lat;
 
-        if (!isNaN(directLat) && !isNaN(directLon)) {
+        if (hasDirectCoords) {
           lat = directLat;
           lon = directLon;
         } else if (selectedCoordinates) {
           [lon, lat] = selectedCoordinates;
-        } else if (address) {
+        } else {
           const geoUrl = `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(address)}&apiKey=${encodeURIComponent(key)}`;
           const geoRes = await fetch(geoUrl);
           const geoData = await geoRes.json();
@@ -478,8 +499,6 @@
           [lon, lat] = geoData.features[0].geometry.coordinates;
           latInput.value = lat.toFixed(6);
           lonInput.value = lon.toFixed(6);
-        } else {
-          throw new Error("Please provide an address or Latitude/Longitude coordinates.");
         }
 
         const styleRules = "landcover_grass:%230a3c32|landcover_wood:%235b280e|water:%2362828c|waterway:%2362828c|rail:%2346505a;6|rail_hatch:%2346505a;10|road_path:%23a0cac1|water_name_lakeline:%23ffffff|water_name_way:%23ffffff|water_name_sea:%23ffffff|water_name_ocean:%23ffffff|road_label_primary:%2346505a|road_label_secondary:%2346505a|place_label_park:%2346505a|place_label_village:%2346505a|place_label_city:%2346505a|place_label_town:%2346505a|place_label_state:%2346505a|place_label_country:%2346505a|place_label_continent:%2346505a";
@@ -502,22 +521,18 @@
         const safeName = locationLabel.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_").substring(0, 30);
         lastFilename = `map-${safeName}.png`;
 
-        // Use a Data URL so right-click Copy Image works reliably without cross-origin blob limits
         previewImg.src = await blobToDataUrl(blob);
         previewImg.style.display = "inline-block";
         postActions.style.display = "flex";
-        hintEl.style.display = "block";
 
         openBrowserBtn.href = buildBrowserEscapeUrl({
-          lat, lon, zoom, scale, baseStyle, markerColor, width, height, label: locationLabel
+          lat, lon, address, zoom, scale, baseStyle, markerColor, width, height
         });
 
         if (isEmbedded) {
-          statusEl.textContent = "Map ready! Click 'Copy Image', right-click the map to copy, or click 'Open in Browser & Save' to download.";
+          statusEl.textContent = "Preview ready — save dialog opened in your browser (use Re-open Browser Save if blocked).";
         } else if (isAutoFromUrl) {
-          // Trigger standard download automatically on browser handoff (picker requires a fresh click)
           await saveMapToDisk(false);
-          statusEl.textContent = `Ready! Auto-downloaded ${lastFilename} — or click "Save As... (PNG)" to pick a folder, or "Copy Image" to paste into Notion.`;
         } else {
           await saveMapToDisk(true);
         }
@@ -527,15 +542,14 @@
     }
 
     generateBtn.addEventListener("click", () => generateMap(false));
-    copyImgBtn.addEventListener("click", copyMapToClipboard);
     saveAsBtn.addEventListener("click", () => saveMapToDisk(true));
 
-    // If opened from Notion via "Open in Browser & Save", hydrate form and auto-render
+    // When opened in browser from Notion, hydrate fields and auto-render/save
     (function hydrateFromQueryParams() {
       const qs = new URLSearchParams(window.location.search);
       if (qs.get("auto") !== "1") return;
 
-      if (qs.get("label")) addressInput.value = qs.get("label");
+      if (qs.get("address")) addressInput.value = qs.get("address");
       if (qs.get("lat")) latInput.value = qs.get("lat");
       if (qs.get("lon")) lonInput.value = qs.get("lon");
       if (qs.get("zoom")) zoomSelect.value = qs.get("zoom");
